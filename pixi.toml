@@ -1,0 +1,94 @@
+# ==============================================================
+# pixi 設定（Python 環境とタスク）
+#   環境は 2 つに分ける（バージョン制約が両立しないため）:
+#     convert … rosbag → LeRobotDataset 変換。LeRobot v0.6.0 は Python 3.12 以上が必要。
+#               Colab の学習と同じ版にしてデータセット形式をそろえる。Mac を汚さないためコンテナ内で実行する。
+#     infer   … 推論ノード。コンテナの ROS2 Humble（apt 版）の rclpy が Python 3.10 用なので 3.10 にする。
+#               講義の pai_training と同じく、ROS を source してから pixi の Python で動かす。
+#   ROS2 自体（ros2 launch / colcon / ros2 bag）はコンテナに apt で入っているものを使う。
+# ==============================================================
+[workspace]
+name = "crane_lang"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "linux-64"]
+
+# 全環境共通: .claude/hooks/format-on-edit.sh が pixi run ruff で整形・lint する
+[dependencies]
+ruff = "*"
+
+# --------------------------------------------------------------
+# ROS2 のタスク（コンテナ内の ~/work で実行する）
+#   pixi の task は source が使えないので bash -c で ROS の環境を読み込んでから実行する
+# --------------------------------------------------------------
+[tasks]
+# 自作パッケージ crane_pp をビルド（--symlink-install で Python の変更時に再ビルド不要）
+build = "bash -c 'source /opt/ros/humble/setup.bash && cd ros2_ws && colcon build --symlink-install'"
+# Gazebo + RViz を起動（ブロック 2 つ・置き場 2 つ・俯瞰カメラ入りの world）
+sim = "bash -c 'source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && ros2 launch crane_pp sim.launch.py'"
+# デモを 1 回だけ流す（記録なし。軌道の確認用）。条件を変えるには pixi run demo --episode 3 のように番号を付ける
+#   （pixi が付け足した引数は bash -c の "$@" に入る）
+demo = "bash -c 'source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && ros2 run crane_pp demo \"$@\"' demo"
+# デモ 32 エピソードを data/raw/ep0〜ep31 に記録する（1 エピソード = 1 bag。8 条件 × 4 回）
+#   記録開始 → 3 秒待つ → エピソード番号を渡してデモを流す → 終わったら記録を Ctrl+C と同じ SIGINT で止める、を繰り返す
+#   記録するトピックは config/sim.yaml の 5 トピック（state・アーム指令・グリッパ指令・画像・指示文）
+record = '''bash -c 'source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && for i in $(seq 0 31); do ros2 bag record -o data/raw/ep$i /joint_states /crane_plus_arm_controller/joint_trajectory /crane_plus_gripper_controller/joint_trajectory /image_raw /task & sleep 3; ros2 run crane_pp demo --episode $i; kill -INT $!; wait $!; done' '''
+
+# --------------------------------------------------------------
+# 変換用の環境（LeRobot v0.6.0）
+# --------------------------------------------------------------
+[feature.convert.dependencies]
+python = "3.12.*"
+ffmpeg = "7.*"  # LeRobot の動画（mp4）のエンコード・デコード用
+
+[feature.convert.pypi-dependencies]
+# [dataset]: LeRobotDataset の読み書き（datasets・動画のエンコード等）。v0.6.0 では本体と別の追加依存になっている
+lerobot = { version = "==0.6.0", extras = ["dataset"] }
+rosbags = ">=0.10"  # ROS が無くても rosbag2 を読めるライブラリ（講義の pai_training と同じ）
+pyyaml = "*"
+
+[feature.convert.tasks]
+# data/raw/ の rosbag を data/interim/crane_lang に LeRobotDataset として変換する
+convert = "python scripts/rosbag2lerobot.py"
+# Colab にアップロードするため、データセットを zip にまとめる（zip コマンドが無い環境でも動くよう Python 標準の zipfile を使う）
+zip-dataset = "cd data/interim && python -m zipfile -c ../../crane_lang_dataset.zip crane_lang"
+# 画面収録 2 本（video/raw1.mov・raw2.mov。指示文を変えた 2 回の推論）をつなげて、4 倍速の mp4（video/lang_pick_place_4x.mp4）にする。1 本 約 5 分 × 2 を 3 分以内に収めるため。音声は捨てる（-an）
+#   scale=1920:-2: 横幅 1920 にそろえる（2 本をつなぐには同じ大きさが必要。-2 で高さを偶数にそろえる）
+#   drawtext（1 本目・2 本目）: 下部にその回の指示文を白字で入れる（README の推論手順の 2 回と同じ文。変えたらここも直す）
+#   concat: 2 本をつなぐ / setpts=PTS/4: 表示時刻を 1/4 にして 4 倍速にする
+#   drawtext（最後）: 上部中央に赤字で「4倍速再生」と入れる（課題要件: 倍速なら動画内か概要欄に明記）。
+#             フォントはコンテナに入っている日本語フォント（Noto Sans CJK Bold）。読みやすいよう半透明の帯を敷く
+#   -r 30: 出力を 30fps にそろえる / -pix_fmt yuv420p: YouTube などで再生できる色形式にする
+video = '''ffmpeg -y -i video/raw1.mov -i video/raw2.mov -filter_complex "[0:v]scale=1920:-2,drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc:text='指示 1: pick up the blue block and place it on the green target':fontcolor=white:fontsize=h/24:x=(w-text_w)/2:y=h-text_h-h/30:box=1:boxcolor=black@0.6:boxborderw=10[a];[1:v]scale=1920:-2,drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc:text='指示 2: pick up the red block and place it on the yellow target':fontcolor=white:fontsize=h/24:x=(w-text_w)/2:y=h-text_h-h/30:box=1:boxcolor=black@0.6:boxborderw=10[b];[a][b]concat=n=2:v=1:a=0,setpts=PTS/4,drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc:text='4倍速再生':fontcolor=red:fontsize=h/14:x=(w-text_w)/2:y=h/30:box=1:boxcolor=white@0.7:boxborderw=12" -r 30 -an -pix_fmt yuv420p video/lang_pick_place_4x.mp4'''
+
+# --------------------------------------------------------------
+# 推論用の環境（コンテナ = linux-64 のみ）
+# --------------------------------------------------------------
+[feature.infer]
+platforms = ["linux-64"]
+
+[feature.infer.dependencies]
+python = "3.10.*"
+pytorch-cpu = "*"  # Mac のコンテナには GPU が無いので CPU 版
+torchvision = "*"  # transformers 5 系の SmolVLM2 画像前処理が使う（無いと Unrecognized image processor になる）
+numpy = "<2"  # apt 版 ROS2 Humble の Python パッケージは numpy 1.x 前提
+pillow = "*"
+pyyaml = "*"
+
+[feature.infer.pypi-dependencies]
+transformers = ">=5.4,<5.6"  # Colab の学習（lerobot[smolvla]==0.6.0）と同じ範囲にして SmolVLM2 の挙動をそろえる
+num2words = "*"  # SmolVLM2 の processor が使う
+regex = ">=2025.10.22"  # transformers 5 系が要求する版（古いと import 時に ImportError になる）
+
+# コンテナのユーザー領域（~/.local）に入っている古いパッケージを読まない（講義の pai_training と同じ設定）
+[feature.infer.activation.env]
+PYTHONNOUSERSITE = "1"
+
+[feature.infer.tasks]
+# 学習済みポリシーで推論して Gazebo のロボットを動かす（sim を起動した状態で実行）
+#   指示文とブロックの並びは引数で選ぶ: pixi run infer --block blue --target green --layout 0（"$@" に入る）
+#   PYTHONPATH に足すのは、プロジェクト直下の model.py と、crane_pp パッケージ（demo.py の reset_blocks など）を import するため
+infer = "bash -c 'source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && PYTHONPATH=.:ros2_ws/src/crane_pp:$PYTHONPATH python ros2_ws/src/crane_pp/crane_pp/infer.py \"$@\"' infer"
+
+[environments]
+convert = ["convert"]
+infer = ["infer"]

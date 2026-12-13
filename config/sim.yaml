@@ -1,0 +1,84 @@
+# ==============================================================
+# デモ収集・データ変換・推論で共通に使う設定（1か所に集約）
+#   読み込み元: crane_pp/demo.py, crane_pp/infer.py, scripts/rosbag2lerobot.py
+#   ブロック・置き場の見た目とカメラは Gazebo の world（ros2_ws/src/crane_pp/worlds/pick_place.sdf）に書く。
+#   位置を変えるときは、ここと pick_place.sdf の両方をそろえる。
+# ==============================================================
+
+# --- タスク（言語指示）-----------------------------------------
+# VLM に渡す指示文。{block} にブロックの色、{target} に置き場の色が入る（学習と推論で同じ文にする）
+task_template: "pick up the {block} block and place it on the {target} target"
+# ブロックの色。layout 0 では block_colors[0] が block_slots[0] に、layout 1 では入れ替えて置く
+# （ブロックの位置が毎回同じだと、画像を見ずに指示文だけで動けてしまうため）
+block_colors: [red, blue]
+# 置き場の色と位置 [x, y]（Gazebo の world 座標 [m]。位置は固定）
+targets:
+  green: [0.0, 0.1]
+  yellow: [0.1, 0.1]
+
+# --- ブロックの置き場所（world 座標 [m]）------------------------
+# 2 か所。(0, -0.1) は応用1 で掴めた位置。もう 1 か所は斜め前（ロボットから 45 度）
+block_slots: [[0.0, -0.1], [0.1, -0.1]]
+block_z: 1.045  # ブロック中心の高さ（応用1 と同じ。少し上から落として置く）
+
+# --- ロボットの台座の位置（world 座標）---------------------------
+# sim.launch.py で (0, 0, 1.015) に生成している。world → 台座 の同次変換行列を作るのに使う（第2回 座標変換）
+base_position: [0.0, 0.0, 1.015]
+
+# --- 関節名 ---------------------------------------------------
+# state / action はこの順番の 5 次元 [joint1, joint2, joint3, joint4, gripper]。
+# /joint_states の並び順は保証されないため、必ず名前で並べ替えて使う。
+arm_joints: [crane_plus_joint1, crane_plus_joint2, crane_plus_joint3, crane_plus_joint4]
+gripper_joint: crane_plus_joint_hand
+
+# --- トピック -------------------------------------------------
+# 指令（action）はアームとグリッパで別のコントローラに送る
+arm_topic: /crane_plus_arm_controller/joint_trajectory
+gripper_topic: /crane_plus_gripper_controller/joint_trajectory
+# 状態（state）
+joint_states_topic: /joint_states
+# 俯瞰カメラ画像（sim.launch.py の bridge が Gazebo の image_raw を中継する）
+image_topic: /image_raw
+# 指示文（demo.py が流し、rosbag に一緒に記録する。変換時にエピソードのタスク文として使う）
+task_topic: /task
+
+# --- 学習まわり -----------------------------------------------
+# データセットのサンプリング周波数 [Hz]
+fps: 10
+# 1 回の推論で予測・実行する action 数（10 step = 1 秒ぶん）
+chunk_size: 10
+
+# --- グリッパの開閉値 [rad] -----------------------------------
+# physicalai_teleop の teleop_keyboard.py と同じ値（-30 deg / +10 deg）
+gripper_open: -0.5236
+gripper_close: 0.1745
+
+# --- 逆運動学（demo.py）で使う寸法 [m] --------------------------
+# crane_plus.urdf.xacro の関節の位置: 台座→joint2 = 0.0454 + 0.026、joint2→joint3 = 0.083、joint3→joint4 = 0.0935
+link_lengths: [0.0714, 0.083, 0.0935]
+# 手首（joint4）から見た掴む点の位置ずれ。手先を真下に向けると、掴む点は手首より 0.01 外側にある
+# （応用1 で掴めた姿勢: ブロック (0, -0.1) に対し手首を (0, -0.09) に置いた）
+grasp_offset: 0.01
+# 手首（joint4）の高さ（台座から [m]）。手先は真下に向ける
+hover_z: 0.16  # ブロック・置き場の真上
+grasp_z: 0.14  # 掴む高さ
+place_z: 0.15  # 置く高さ（少し上で離す）
+# 運ぶときの姿勢 [joint2, joint3, joint4]（joint1 は向きに合わせる）。
+# 手先を真下に向けたまま高く上げると joint4 の可動範囲（-1.84 rad まで）を超えるため、関節角で直接決めた。
+# 持ったブロックの底が高さ約 7cm になり、もう 1 つのブロック（高さ 5cm）の上を通れる
+carry_joints: [-0.2, -1.2, -1.8]
+
+# --- デモの各段階の秒数 -----------------------------------------
+# 直前の姿勢から線形補間して 20Hz で指令する（demo.py）
+durations:
+  home: 1.0      # 初期姿勢（直立）・グリッパを開く
+  hover: 3.0     # ブロックの真上へ
+  descend: 2.0   # 下降
+  grip: 1.0      # グリッパを閉じる
+  lift: 2.0      # 真上へ持ち上げる
+  carry_up: 1.5  # 運ぶ姿勢にする
+  rotate: 4.0    # 置き場の方へ旋回
+  place: 2.0     # 置き場へ下ろす
+  release: 1.0   # グリッパを開く
+  retreat: 1.5   # 真上へ退避
+  return: 3.0    # 初期姿勢へ戻る
