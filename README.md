@@ -60,6 +60,7 @@ ros2_ws/src/crane_pp/
   crane_pp/demo.py              # デモ軌道の生成と publish（同次変換・逆運動学）
   crane_pp/infer.py             # 学習済みポリシーで推論して関節指令を publish
 scripts/rosbag2lerobot.py       # rosbag → LeRobotDataset
+scripts/make_video.py           # 提出動画の作成（推論待ちの静止区間を 2 秒に短縮、2 倍速）
 model.py                        # SmolVLA（Flow Matching）
 notebooks/train.ipynb           # Colab（T4）で学習
 pixi.toml                       # Python 環境と実行コマンド（task）
@@ -104,7 +105,7 @@ docker exec -u ubuntu -w /home/ubuntu/work crane /home/ubuntu/.pixi/bin/pixi run
 # 止めるとき
 docker exec crane pkill -f infer.py
 ```
-画面収録 2 本を `video/raw1.mov`・`video/raw2.mov` に置き、`pixi run video` で 4 倍速の `video/lang_pick_place_4x.mp4` にします。
+画面収録 2 本を `video/raw1.mov`・`video/raw2.mov` に置き、`pixi run video` で 2 倍速の `video/lang_pick_place_2x.mp4` にします。
 
 ## 結果
 

@@ -6,6 +6,7 @@
 #     - TODO（問題箇所）は解答済みのコードにし、動作確認用のコードは省いた
 #     - action_dim / state_dim の既定値を CRANE+ V2 の 5 次元にした
 #     - batch>1 で学習できるよう、processor に画像をサンプルごとのリストで渡すようにした
+#     - 事前計算した VLM の出力から学習できるよう、cond_from_hidden / compute_loss_from_hidden に分けた（応用2）
 #     - GPU メモリと計算量を減らすため、画像のタイル分割をやめた（do_image_splitting=False）
 # ==============================================================
 import math
@@ -275,6 +276,13 @@ class SmolVLA(nn.Module):
     def _encode_cond(self, images, task_texts, states: torch.Tensor) -> torch.Tensor:
         # 1) VLM から画像+言語の融合表現（勾配なし）
         hidden = self.vlm_encoder(images, task_texts)  # (B, L, 960)
+        return self.cond_from_hidden(hidden, states)
+
+    def cond_from_hidden(self, hidden: torch.Tensor, states: torch.Tensor) -> torch.Tensor:
+        """VLM の出力 (B, L, 960) と state から、action head の条件 (B, L+1, D) を作る.
+
+        学習では VLM の出力を事前計算しておき、ここから使う（VLM は凍結なので毎回計算し直す必要がないため）。
+        """
         # 2) dtype を action head に合わせる（VLM: fp16, head: fp32）
         hidden = hidden.to(dtype=next(self.flow_head.parameters()).dtype)
         # 3) Transformer の hidden 次元に射影
@@ -285,10 +293,14 @@ class SmolVLA(nn.Module):
 
     def compute_loss(self, images, task_texts: list[str], states: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
         """Flow Matching 学習損失（actions は正規化済み (B, K, d_a)）."""
+        return self.compute_loss_from_hidden(self.vlm_encoder(images, task_texts), states, actions)
+
+    def compute_loss_from_hidden(self, hidden: torch.Tensor, states: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
+        """事前計算した VLM の出力 (B, L, 960) から Flow Matching 学習損失を計算する（train.ipynb が使う）."""
         B = actions.size(0)
         device = actions.device
         # 条件（VLM + state）
-        vlm_hidden = self._encode_cond(images, task_texts, states).to(device)
+        vlm_hidden = self.cond_from_hidden(hidden, states).to(device)
         # ノイズ x0 ~ N(0, I) と時刻 t ~ U(0, 1)
         noise = torch.randn_like(actions)
         t = torch.rand(B, device=device)

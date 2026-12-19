@@ -1,15 +1,24 @@
-data/raw/
-data/interim/
+# 応用1 の公開リポジトリと同じく、コード・設定・README だけを push する
+# 大きい生成物（データ・学習済みモデル・Colab 用 zip）
+data/
 checkpoints/
 *.zip
+# 動画（YouTube で提出）とレポート（PDF で別に提出）
 *.mp4
 *.mov
+video/
+report/
+# ビルド・環境のキャッシュ
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
 .pixi/
 __pycache__/
 .DS_Store
-.claude/settings.local.json
+# 手元の作業用（Claude の設定・指示書・計画・参考資料・メモ）
+.claude/
+CLAUDE.md
+PLAN.md
+SPEC.md
 reference
 memo.txt

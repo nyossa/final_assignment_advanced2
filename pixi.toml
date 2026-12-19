@@ -51,14 +51,10 @@ pyyaml = "*"
 convert = "python scripts/rosbag2lerobot.py"
 # Colab にアップロードするため、データセットを zip にまとめる（zip コマンドが無い環境でも動くよう Python 標準の zipfile を使う）
 zip-dataset = "cd data/interim && python -m zipfile -c ../../crane_lang_dataset.zip crane_lang"
-# 画面収録 2 本（video/raw1.mov・raw2.mov。指示文を変えた 2 回の推論）をつなげて、4 倍速の mp4（video/lang_pick_place_4x.mp4）にする。1 本 約 5 分 × 2 を 3 分以内に収めるため。音声は捨てる（-an）
-#   scale=1920:-2: 横幅 1920 にそろえる（2 本をつなぐには同じ大きさが必要。-2 で高さを偶数にそろえる）
-#   drawtext（1 本目・2 本目）: 下部にその回の指示文を白字で入れる（README の推論手順の 2 回と同じ文。変えたらここも直す）
-#   concat: 2 本をつなぐ / setpts=PTS/4: 表示時刻を 1/4 にして 4 倍速にする
-#   drawtext（最後）: 上部中央に赤字で「4倍速再生」と入れる（課題要件: 倍速なら動画内か概要欄に明記）。
-#             フォントはコンテナに入っている日本語フォント（Noto Sans CJK Bold）。読みやすいよう半透明の帯を敷く
-#   -r 30: 出力を 30fps にそろえる / -pix_fmt yuv420p: YouTube などで再生できる色形式にする
-video = '''ffmpeg -y -i video/raw1.mov -i video/raw2.mov -filter_complex "[0:v]scale=1920:-2,drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc:text='指示 1: pick up the blue block and place it on the green target':fontcolor=white:fontsize=h/24:x=(w-text_w)/2:y=h-text_h-h/30:box=1:boxcolor=black@0.6:boxborderw=10[a];[1:v]scale=1920:-2,drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc:text='指示 2: pick up the red block and place it on the yellow target':fontcolor=white:fontsize=h/24:x=(w-text_w)/2:y=h-text_h-h/30:box=1:boxcolor=black@0.6:boxborderw=10[b];[a][b]concat=n=2:v=1:a=0,setpts=PTS/4,drawtext=fontfile=/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc:text='4倍速再生':fontcolor=red:fontsize=h/14:x=(w-text_w)/2:y=h/30:box=1:boxcolor=white@0.7:boxborderw=12" -r 30 -an -pix_fmt yuv420p video/lang_pick_place_4x.mp4'''
+# 画面収録 2 本（video/raw1.mov・raw2.mov）を 1 本の 2 倍速の mp4（video/lang_pick_place_2x.mp4）にする。
+#   推論待ちの静止区間を 2 秒に縮め、指示文と「2倍速再生」を入れる。中身は scripts/make_video.py を参照
+#   （PyAV は LeRobot の依存で入っている。ffmpeg は上の ffmpeg 7）
+video = "python scripts/make_video.py"
 
 # --------------------------------------------------------------
 # 推論用の環境（コンテナ = linux-64 のみ）
@@ -87,7 +83,12 @@ PYTHONNOUSERSITE = "1"
 # 学習済みポリシーで推論して Gazebo のロボットを動かす（sim を起動した状態で実行）
 #   指示文とブロックの並びは引数で選ぶ: pixi run infer --block blue --target green --layout 0（"$@" に入る）
 #   PYTHONPATH に足すのは、プロジェクト直下の model.py と、crane_pp パッケージ（demo.py の reset_blocks など）を import するため
-infer = "bash -c 'source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && PYTHONPATH=.:ros2_ws/src/crane_pp:$PYTHONPATH python ros2_ws/src/crane_pp/crane_pp/infer.py \"$@\"' infer"
+#   起動時に、前に起動して残っている推論ノードを止める（-it なしの docker exec では Mac で Ctrl+C を押しても
+#   コンテナ内の推論が止まらず、古い指示文のノードがアームを動かし続けたため）。
+#   コンテナは Rosetta で動くので、推論プロセスのコマンド文字列は「/run/rosetta/rosetta …/bin/python python ros2_ws/…」になる。
+#   パターンを「bin/pytho[n] python ros2_ws/…」と書くのは、この bash 自身を止めないため（bash のコマンド文字列には
+#   「pytho[n]」がそのまま入り、後ろの起動部分は「$PYTHONPATH python ros2_ws/…」で bin/python が付かないので一致しない）
+infer = "bash -c 'pkill -f \"bin/pytho[n] python ros2_ws/src/crane_pp/crane_pp/infer.py\"; source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && PYTHONPATH=.:ros2_ws/src/crane_pp:$PYTHONPATH python ros2_ws/src/crane_pp/crane_pp/infer.py \"$@\"' infer"
 
 [environments]
 convert = ["convert"]
