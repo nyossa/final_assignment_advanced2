@@ -8,6 +8,11 @@ Gazebo 上のロボットアーム CRANE+ V2 が、`pick up the blue block and p
 - 動画: （YouTube の URL を記入）
 - 説明資料: `report/PAI応用2最終課題_アカウント名.pdf`
 
+
+
+https://github.com/user-attachments/assets/caa069b0-a43d-49df-b019-079ef079add6
+
+
 ## タスク
 
 | | 内容 |
